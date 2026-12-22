@@ -1,10 +1,10 @@
 ﻿using System.Text;
 using System.Text.Json;
-using Apps.Twitter.Api;
 using Apps.Twitter.Constants;
 using Apps.Twitter.Dto;
 using Blackbird.Applications.Sdk.Common;
 using Blackbird.Applications.Sdk.Common.Authentication.OAuth2;
+using Blackbird.Applications.Sdk.Common.Exceptions;
 using Blackbird.Applications.Sdk.Common.Invocation;
 using RestSharp;
 
@@ -13,7 +13,7 @@ namespace Apps.Twitter.Connections.OAuth2;
 public class OAuth2TokenService(InvocationContext invocationContext)
     : BaseInvocable(invocationContext), IOAuth2TokenService
 {
-    private readonly TwitterRestClient _twitterClient = new();
+    private readonly RestClient _restClient = new(UrlConstants.TwitterApiUrl);
 
     public Task<Dictionary<string, string>> RequestToken(
         string state,
@@ -21,7 +21,6 @@ public class OAuth2TokenService(InvocationContext invocationContext)
         Dictionary<string, string> values,
         CancellationToken cancellationToken)
     {
-        var requestUrl = UrlConstants.TwitterApiUrl + ApiEndpoints.TokenEndpoint;
         var developerCredentials = new DeveloperCredentials()
         {
             ClientId = values[CredNames.ClientId],
@@ -37,13 +36,12 @@ public class OAuth2TokenService(InvocationContext invocationContext)
             { "code", code }
         };
 
-        return GetDictionaryResponse(requestUrl, developerCredentials, bodyParameters, cancellationToken);
+        return GetDictionaryResponse(ApiEndpoints.TokenEndpoint, developerCredentials, bodyParameters, cancellationToken);
     }
 
     public Task<Dictionary<string, string>> RefreshToken(Dictionary<string, string> values,
         CancellationToken cancellationToken)
     {
-        var requestUrl = UrlConstants.TwitterApiUrl + ApiEndpoints.TokenEndpoint;
         var developerCredentials = new DeveloperCredentials()
         {
             ClientId = values[CredNames.ClientId],
@@ -57,7 +55,7 @@ public class OAuth2TokenService(InvocationContext invocationContext)
             { "client_id", values[CredNames.ClientId] },
         };
         
-        return GetDictionaryResponse(requestUrl, developerCredentials, bodyParameters, cancellationToken);
+        return GetDictionaryResponse(ApiEndpoints.TokenEndpoint, developerCredentials, bodyParameters, cancellationToken);
     }
 
     public async Task RevokeToken(Dictionary<string, string> values)
@@ -76,13 +74,13 @@ public class OAuth2TokenService(InvocationContext invocationContext)
             { "token_type_hint", "access_token" },
         };
 
-        await ExecuteRequest(requestUrl, developerCredentials, bodyParameters, CancellationToken.None);
+        await ExecuteRequest(ApiEndpoints.RevokeTokenEndpoint, developerCredentials, bodyParameters, CancellationToken.None);
     }
 
     public bool IsRefreshToken(Dictionary<string, string> values) => true;
 
     private async Task<RestResponse> ExecuteRequest(
-        string url,
+        string endpoint,
         DeveloperCredentials developerCredentials,
         Dictionary<string, string> bodyParameters,
         CancellationToken cancellationToken)
@@ -91,19 +89,24 @@ public class OAuth2TokenService(InvocationContext invocationContext)
             $"{developerCredentials.ClientId}:{developerCredentials.ClientSecret}");
         var authHeader = "Basic " + Convert.ToBase64String(appCredentials);
         
-        var request = new RestRequest(url, Method.Post);
+        var request = new RestRequest(endpoint, Method.Post);
         request.AddHeader("Authorization", authHeader);
         bodyParameters.ToList().ForEach(x => request.AddParameter(x.Key, x.Value));
 
-        return await _twitterClient.ExecuteAsync(request, cancellationToken);
+        var response = await _restClient.ExecuteAsync(request, cancellationToken);
+        if (!response.IsSuccessful)
+            throw new PluginApplicationException($"X OAuth failed ({(int)response.StatusCode}): {response.Content ?? response.ErrorMessage}");
+
+        return response;
     }
 
-    private async Task<Dictionary<string, string>> GetDictionaryResponse(string requestUrl,
+    private async Task<Dictionary<string, string>> GetDictionaryResponse(
+        string endpoint,
         DeveloperCredentials developerCredentials,
         Dictionary<string, string> bodyParameters,
         CancellationToken cancellationToken)
     {
-        var response = await ExecuteRequest(requestUrl, developerCredentials, bodyParameters, cancellationToken);
+        var response = await ExecuteRequest(endpoint, developerCredentials, bodyParameters, cancellationToken);
         var content = response.Content;
 
         var deserializedData = JsonSerializer.Deserialize<Dictionary<string, object>>(content);
