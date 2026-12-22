@@ -11,22 +11,22 @@ public class ConnectionValidator : IConnectionValidator
         IEnumerable<AuthenticationCredentialsProvider> authProviders, CancellationToken cancellationToken)
     {
         var client = new TwitterRestClient();
-        var request = new TwitterRestRequest("/me", Method.Get, authProviders);
+        var request = new TwitterRestRequest("/users/me", Method.Get, authProviders);
         
         try
         {
-            await client.ExecuteAsync(request, cancellationToken);
+            await client.ExecuteWithErrorHandling(request);
             return new ConnectionValidationResponse
             {
                 IsValid = true
             };
         }
-        catch (Exception)
+        catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             return new ConnectionValidationResponse
             {
                 IsValid = false,
-                Message = "Ping failed"
+                Message = ex.Message
             };
         }
     }
